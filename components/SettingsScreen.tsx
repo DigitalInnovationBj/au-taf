@@ -90,16 +90,16 @@ export default function SettingsScreen({ settings: s, theme, push, onTheme, onCh
         ) : push === 'needs-install' ? (
           <button className="chip" style={{ height: 34 }} onClick={onInstall}>Voir comment</button>
         ) : null)}
-        <button className="row" onClick={onInstall} style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderTop: '1px solid var(--line)', width: '100%' }}>
+        <button className="row-btn press" onClick={onInstall}>
           <div className="txt"><span className="t">Installer sur l’iPhone</span><span className="s">Le guide en trois gestes</span></div>{chevron('')}
         </button>
       </>)}
 
       {group('Sécurité', <>
-        <button onClick={() => setPinSheet(true)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', width: '100%' }}>
+        <button className="row-btn press" onClick={() => setPinSheet(true)}>
           <div className="txt"><span className="t">Code PIN</span><span className="s">Changer le code</span></div>{chevron('')}
         </button>
-        <button onClick={onLock} style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderTop: '1px solid var(--line)', width: '100%' }}>
+        <button className="row-btn press" onClick={onLock}>
           <div className="txt"><span className="t">Verrouiller</span><span className="s">Redemander le code sur cet appareil</span></div><Icon name="lock" size={18} color="var(--muted)" />
         </button>
       </>)}
