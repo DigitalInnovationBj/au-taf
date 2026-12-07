@@ -29,6 +29,8 @@ export type Settings = {
   recap: boolean;
   recapHour: number;
   maxPostpones: number;
+  lockOnOpen: boolean;
+  lockAfter: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -43,6 +45,8 @@ export const DEFAULT_SETTINGS: Settings = {
   recap: true,
   recapHour: 8,
   maxPostpones: 3,
+  lockOnOpen: true,
+  lockAfter: 0,
 };
 
 export const IMPORTANCE = ['Faible', 'Moyenne', 'Haute', 'Critique'];

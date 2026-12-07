@@ -134,10 +134,12 @@ export default function App() {
     setPhase('boot');
     const started = Date.now();
     try {
-      const s = await api<{ configured: boolean; unlocked: boolean }>('/api/session');
-      if (s.unlocked) await loadAll();
+      const s = await api<{ configured: boolean; unlocked: boolean; lockOnOpen: boolean }>('/api/session');
+      // Code demandé à chaque ouverture : on ne charge rien avant qu'il soit saisi.
+      const open = s.unlocked && !s.lockOnOpen;
+      if (open) await loadAll();
       await new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - started))));
-      setPhase(!s.configured ? 'setup' : s.unlocked ? 'ready' : 'locked');
+      setPhase(!s.configured ? 'setup' : open ? 'ready' : 'locked');
     } catch (e) {
       setBootError((e as Error).message || 'Impossible de joindre le serveur.');
       setPhase('error');
@@ -215,6 +217,26 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [phase, refreshTasks, onError]);
+
+  // Verrouillage au retour, après le délai choisi en arrière-plan.
+  const hiddenAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt.current = Date.now();
+        return;
+      }
+      const since = hiddenAt.current;
+      hiddenAt.current = null;
+      if (settings.lockOnOpen && since !== null && Date.now() - since >= Math.max(3, settings.lockAfter) * 1000) {
+        setSheet(null);
+        setPhase('locked');
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [phase, settings.lockOnOpen, settings.lockAfter]);
 
   // Ouverture depuis une notification : /?tache=12
   useEffect(() => {

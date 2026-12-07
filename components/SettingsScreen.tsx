@@ -96,6 +96,19 @@ export default function SettingsScreen({ settings: s, theme, push, onTheme, onCh
       </>)}
 
       {group('Sécurité', <>
+        {row('Code à chaque ouverture', 'Redemandé quand tu rouvres l’app', <Switch label="Code à chaque ouverture" on={s.lockOnOpen} onChange={(v) => onChange({ lockOnOpen: v })} />)}
+        <div className={`expand${s.lockOnOpen ? ' open' : ''}`}>
+          <div>
+            <div className="row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10, borderTop: '1px solid var(--line)' }}>
+              <div className="txt"><span className="t">Verrouiller après</span><span className="s">Temps en arrière-plan avant de redemander le code</span></div>
+              <div className="seg">
+                {[[0, 'Immédiatement'], [60, '1 min'], [300, '5 min']].map(([v, l]) => (
+                  <button key={v} aria-pressed={s.lockAfter === v} onClick={() => onChange({ lockAfter: v as number })} style={{ minHeight: 38, fontSize: 13 }}>{l}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
         <button className="row-btn press" onClick={() => setPinSheet(true)}>
           <div className="txt"><span className="t">Code PIN</span><span className="s">Changer le code</span></div>{chevron('')}
         </button>

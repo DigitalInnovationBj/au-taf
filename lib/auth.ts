@@ -31,8 +31,12 @@ export const validPin = (pin: unknown): pin is string => typeof pin === 'string'
 export async function openSession() {
   const token = randomBytes(32).toString('hex');
   const sql = await db();
+  const store = await cookies();
+  const previous = store.get(COOKIE)?.value;
+  if (previous) await sql`DELETE FROM sessions WHERE token = ${previous}`;
+  await sql`DELETE FROM sessions WHERE created_at < now() - interval '400 days'`;
   await sql`INSERT INTO sessions (token) VALUES (${token})`;
-  (await cookies()).set(COOKIE, token, {
+  store.set(COOKIE, token, {
     httpOnly: true,
     secure: true,
     sameSite: 'lax',

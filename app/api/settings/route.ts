@@ -22,6 +22,7 @@ export async function PATCH(req: Request) {
     if (key in b && typeof b[key] === typeof DEFAULT_SETTINGS[key]) (next as Record<string, unknown>)[key] = b[key];
   }
   next.maxPostpones = Math.min(10, Math.max(0, Math.round(next.maxPostpones)));
+  if (![0, 60, 300].includes(next.lockAfter)) next.lockAfter = 0;
   try {
     new Intl.DateTimeFormat('fr', { timeZone: next.timezone });
   } catch {
