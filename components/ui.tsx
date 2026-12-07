@@ -61,3 +61,14 @@ export function SheetHead({ title, onClose }: { title: string; onClose: () => vo
     </div>
   );
 }
+
+/** Chiffres qui défilent quand ils changent. */
+export function Rolling({ text }: { text: string }) {
+  return (
+    <span className="rolling num" aria-label={text}>
+      {text.split('').map((c, i) => (
+        <span key={`${i}-${c}`} className={/\d/.test(c) ? 'roll' : undefined} aria-hidden="true">{c}</span>
+      ))}
+    </span>
+  );
+}

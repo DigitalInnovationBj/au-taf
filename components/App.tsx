@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { parseSpoken } from '@/lib/parse';
 import { DEFAULT_SETTINGS, sortTasks, type Client, type Settings, type Task } from '@/lib/types';
-import AddSheet, { type Draft } from './AddSheet';
+import AddFlow, { type Draft } from './AddFlow';
 import Clients from './Clients';
 import Detail from './Detail';
 import Home from './Home';
@@ -112,7 +112,7 @@ export default function App() {
   // ---- Données -----------------------------------------------------------
   const loadAll = useCallback(async () => {
     const [t, c, s] = await Promise.all([
-      api<{ tasks: Task[] }>('/api/tasks'),
+      api<{ tasks: Task[] }>('/api/tasks?all=1'),
       api<{ clients: Client[] }>('/api/clients'),
       api<{ settings: Settings }>('/api/settings'),
     ]);
@@ -126,7 +126,7 @@ export default function App() {
   }, []);
 
   const refreshTasks = useCallback(async () => {
-    const t = await api<{ tasks: Task[] }>('/api/tasks');
+    const t = await api<{ tasks: Task[] }>('/api/tasks?all=1');
     setTasks(t.tasks);
   }, []);
 
@@ -249,7 +249,7 @@ export default function App() {
 
   // ---- Actions -----------------------------------------------------------
   const upsert = (t: Task) => {
-    setTasks((list) => (t.doneAt ? list.filter((x) => x.id !== t.id) : [...list.filter((x) => x.id !== t.id), t]));
+    setTasks((list) => [...list.filter((x) => x.id !== t.id), t]);
     if (detailId === t.id) setDetailTask(t);
   };
 
@@ -268,7 +268,7 @@ export default function App() {
       navigator.vibrate?.([30, 40, 60]);
       const r = await api<{ task: Task }>(`/api/tasks/${t.id}`, { method: 'PATCH', body: { action: 'done' } });
       upsert(r.task);
-      toast('Bien joué. Suivante.');
+      toast(sorted.length > 1 ? 'Bien joué. Suivante.' : 'Tout est fait. Respire.');
     } catch (e) {
       onError(e);
     }
@@ -358,6 +358,7 @@ export default function App() {
   };
 
   const sorted = useMemo(() => sortTasks(tasks.filter((t) => !t.doneAt)), [tasks]);
+  const done = useMemo(() => tasks.filter((t) => t.doneAt).sort((a, b) => new Date(b.doneAt!).getTime() - new Date(a.doneAt!).getTime()), [tasks]);
   const detail = detailId ? (tasks.find((t) => t.id === detailId) ?? (detailTask?.id === detailId ? detailTask : null)) : null;
 
   useEffect(() => {
@@ -401,6 +402,7 @@ export default function App() {
       ) : view === 'home' ? (
         <Home
           tasks={sorted}
+          done={done}
           now={now}
           tz={settings.timezone}
           maxPostpones={settings.maxPostpones}
@@ -434,6 +436,7 @@ export default function App() {
           <div className="fade-bottom" />
           <nav className="tabbar" aria-label="Navigation">
             <div className="pill">
+              <span className="pill-indicator" style={{ transform: `translateX(${['home', 'clients', 'settings'].indexOf(view) * 86}px)` }} aria-hidden="true" />
               {([['home', 'home', 'Accueil'], ['clients', 'users', 'Clients'], ['settings', 'adjustments', 'Réglages']] as const).map(([v, icon, label]) => (
                 <button key={v} aria-label={label} aria-current={view === v ? 'page' : undefined} onClick={() => { setView(v); window.scrollTo({ top: 0 }); }}>
                   <Icon name={icon} size={22} />
@@ -447,22 +450,19 @@ export default function App() {
         </>
       )}
 
-      {sheet?.kind === 'add' && (
-        <AddSheet
-          key={sheet.transcript ?? 'new'}
-          initial={sheet.initial}
-          transcript={sheet.transcript}
+      {(sheet?.kind === 'add' || sheet?.kind === 'edit') && (
+        <AddFlow
+          key={sheet.kind === 'edit' ? `edit-${sheet.task.id}` : (sheet.transcript ?? 'new')}
+          task={sheet.kind === 'edit' ? sheet.task : undefined}
+          initial={sheet.kind === 'add' ? sheet.initial : undefined}
+          transcript={sheet.kind === 'add' ? sheet.transcript : undefined}
           clients={clients}
           settings={settings}
-          now={now}
           onClose={() => setSheet(null)}
-          onSave={(d) => saveDraft(d)}
+          onSave={(d) => saveDraft(d, sheet.kind === 'edit' ? sheet.task : undefined)}
           onCreateClient={createClient}
           onVoice={() => setSheet({ kind: 'voice' })}
         />
-      )}
-      {sheet?.kind === 'edit' && (
-        <AddSheet task={sheet.task} clients={clients} settings={settings} now={now} onClose={() => setSheet(null)} onSave={(d) => saveDraft(d, sheet.task)} onCreateClient={createClient} onVoice={() => {}} />
       )}
       {sheet?.kind === 'postpone' && (
         <PostponeSheet task={sheet.task} settings={settings} now={now} onClose={() => setSheet(null)} onPick={(d) => postpone(sheet.task, d)} />
