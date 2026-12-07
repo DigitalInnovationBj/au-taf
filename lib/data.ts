@@ -9,6 +9,7 @@ type Row = {
   importance: number;
   priority: number;
   deadline: string | Date;
+  first_deadline: string | Date | null;
   intensity: Task['intensity'];
   notes: string;
   postpones: number;
@@ -27,6 +28,7 @@ export function toTask(r: Row): Task {
     importance: r.importance,
     priority: r.priority,
     deadline: iso(r.deadline),
+    firstDeadline: iso(r.first_deadline ?? r.deadline),
     intensity: r.intensity,
     notes: r.notes,
     postpones: r.postpones,

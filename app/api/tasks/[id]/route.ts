@@ -39,7 +39,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
     const clientId = 'clientId' in b ? b.clientId : task.clientId;
     await sql`UPDATE tasks SET title = ${title}, client_id = ${clientId}, importance = ${clampLevel(b.importance, task.importance)},
       priority = ${clampLevel(b.priority, task.priority)}, deadline = ${deadline.toISOString()}, intensity = ${intensity},
-      notes = ${String(b.notes ?? task.notes).slice(0, 2000)} WHERE id = ${id}`;
+      notes = ${String(b.notes ?? task.notes).slice(0, 2000)},
+      first_deadline = CASE WHEN postpones = 0 THEN ${deadline.toISOString()}::timestamptz ELSE first_deadline END
+      WHERE id = ${id}`;
   }
   const [updated] = await listTasks({ id });
   return NextResponse.json({ task: updated });

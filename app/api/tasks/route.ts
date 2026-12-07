@@ -26,9 +26,9 @@ export async function POST(req: Request) {
   const s = await getSettings();
   const intensity: Intensity = INTENSITIES.includes(b.intensity) ? b.intensity : s.intensity;
   const sql = await db();
-  const rows = (await sql`INSERT INTO tasks (title, client_id, importance, priority, deadline, intensity, notes)
+  const rows = (await sql`INSERT INTO tasks (title, client_id, importance, priority, deadline, first_deadline, intensity, notes)
     VALUES (${title}, ${b.clientId ?? null}, ${clampLevel(b.importance)}, ${clampLevel(b.priority)},
-      ${deadline.toISOString()}, ${intensity}, ${String(b.notes ?? '').slice(0, 2000)})
+      ${deadline.toISOString()}, ${deadline.toISOString()}, ${intensity}, ${String(b.notes ?? '').slice(0, 2000)})
     RETURNING id`) as { id: number }[];
   const [task] = await listTasks({ id: rows[0].id });
   return NextResponse.json({ task });

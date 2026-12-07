@@ -11,12 +11,13 @@ import Icon from './Icon';
 import Install from './Install';
 import PinScreen from './PinScreen';
 import PostponeSheet from './PostponeSheet';
+import Stats from './Stats';
 import SettingsScreen, { type PushState, type ThemeChoice } from './SettingsScreen';
 import Splash from './Splash';
 import VoiceSheet from './VoiceSheet';
 
 type Phase = 'boot' | 'setup' | 'locked' | 'ready' | 'error';
-type View = 'home' | 'clients' | 'settings' | 'install';
+type View = 'home' | 'clients' | 'stats' | 'settings' | 'install';
 type SheetState =
   | { kind: 'add'; initial?: Partial<Draft>; transcript?: string }
   | { kind: 'edit'; task: Task }
@@ -436,6 +437,8 @@ export default function App() {
         />
       ) : view === 'clients' ? (
         <Clients clients={clients} tasks={sorted} now={now} settings={settings} onOpenTask={openDetail} onCreate={createClient} onRename={renameClient} onDelete={deleteClient} />
+      ) : view === 'stats' ? (
+        <Stats tasks={tasks} now={now} tz={settings.timezone} />
       ) : view === 'settings' ? (
         <SettingsScreen
           settings={settings}
@@ -458,8 +461,8 @@ export default function App() {
           <div className="fade-bottom" />
           <nav className="tabbar" aria-label="Navigation">
             <div className="pill">
-              <span className="pill-indicator" style={{ transform: `translateX(${['home', 'clients', 'settings'].indexOf(view) * 86}px)` }} aria-hidden="true" />
-              {([['home', 'home', 'Accueil'], ['clients', 'users', 'Clients'], ['settings', 'adjustments', 'Réglages']] as const).map(([v, icon, label]) => (
+              <span className="pill-indicator" style={{ transform: `translateX(${['home', 'clients', 'stats', 'settings'].indexOf(view) * 70.67}px)` }} aria-hidden="true" />
+              {([['home', 'home', 'Accueil'], ['clients', 'users', 'Clients'], ['stats', 'chart', 'Stats'], ['settings', 'adjustments', 'Réglages']] as const).map(([v, icon, label]) => (
                 <button key={v} aria-label={label} aria-current={view === v ? 'page' : undefined} onClick={() => { setView(v); window.scrollTo({ top: 0 }); }}>
                   <Icon name={icon} size={22} />
                 </button>

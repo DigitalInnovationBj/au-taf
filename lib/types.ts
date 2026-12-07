@@ -10,6 +10,7 @@ export type Task = {
   importance: number;
   priority: number;
   deadline: string;
+  firstDeadline: string;
   intensity: Intensity;
   notes: string;
   postpones: number;
