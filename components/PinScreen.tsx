@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react';
 import Icon from './Icon';
 import Logo from './Logo';
 import { api } from '@/lib/api';
+import { checkPinOffline, hasOfflinePin, isNetworkError } from '@/lib/offline';
 
-export default function PinScreen({ setup, onDone }: { setup: boolean; onDone: () => void }) {
+export default function PinScreen({ setup, onDone }: { setup: boolean; onDone: (pin: string) => void }) {
   const [pin, setPin] = useState('');
   const [first, setFirst] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -38,9 +39,14 @@ export default function PinScreen({ setup, onDone }: { setup: boolean; onDone: (
       setBusy(true);
       try {
         await api('/api/pin', { body: { action: setup ? 'setup' : 'unlock', pin } });
-        onDone();
+        onDone(pin);
       } catch (e) {
-        fail((e as Error).message);
+        if (isNetworkError(e) && !setup) {
+          // Pas de connexion : vérification avec l'empreinte gardée sur l'appareil.
+          if (!hasOfflinePin()) fail('Pas de connexion. Saisis ton code une première fois en ligne.');
+          else if (await checkPinOffline(pin)) onDone(pin);
+          else fail('Mauvais code');
+        } else fail(isNetworkError(e) ? 'Connexion requise pour créer le code.' : (e as Error).message);
       } finally {
         setBusy(false);
       }

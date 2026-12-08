@@ -1,6 +1,9 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
+import { enqueue, flushQueue, isNetworkError, loadQueue, loadSnapshot, rememberPin, saveSnapshot, tempId, type Op } from '@/lib/offline';
+import { GRACE_MS, latestSlot, messageFor } from '@/lib/reminders';
+import OfflineBadge from './OfflineBadge';
 import { parseSpoken } from '@/lib/parse';
 import { DEFAULT_SETTINGS, sortTasks, type Client, type Settings, type Task } from '@/lib/types';
 import AddFlow, { type Draft } from './AddFlow';
@@ -73,6 +76,7 @@ export default function App() {
   const onError = useCallback(
     (e: unknown) => {
       if (e instanceof ApiError && e.status === 401) setPhase('locked');
+      else if (isNetworkError(e)) toast('Pas de connexion');
       else toast((e as Error).message || 'Erreur');
     },
     [toast],
@@ -110,46 +114,164 @@ export default function App() {
     applyTheme(t);
   };
 
-  // ---- Données -----------------------------------------------------------
+  // ---- Données (avec copie locale pour le hors ligne) ----------------------
+  const applyData = useCallback((t: Task[], c: Client[], s: Settings) => {
+    setTasks(t);
+    setClients(c);
+    setSettings(s);
+  }, []);
+
+  /** Charge depuis le serveur ; sans connexion, reprend la dernière copie locale. */
   const loadAll = useCallback(async () => {
-    const [t, c, s] = await Promise.all([
-      api<{ tasks: Task[] }>('/api/tasks?all=1'),
-      api<{ clients: Client[] }>('/api/clients'),
-      api<{ settings: Settings }>('/api/settings'),
-    ]);
-    setTasks(t.tasks);
-    setClients(c.clients);
-    setSettings(s.settings);
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tz && tz !== s.settings.timezone) {
-      api<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: { timezone: tz } }).then((r) => setSettings(r.settings)).catch(() => {});
+    try {
+      const [t, c, s] = await Promise.all([
+        api<{ tasks: Task[] }>('/api/tasks?all=1'),
+        api<{ clients: Client[] }>('/api/clients'),
+        api<{ settings: Settings }>('/api/settings'),
+      ]);
+      // Des modifications attendent encore d'être envoyées : on garde l'état local.
+      if (loadQueue().length) return;
+      applyData(t.tasks, c.clients, s.settings);
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz && tz !== s.settings.timezone) {
+        api<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: { timezone: tz } }).then((r) => setSettings(r.settings)).catch(() => {});
+      }
+    } catch (e) {
+      if (!isNetworkError(e)) throw e;
+      const snap = loadSnapshot();
+      if (!snap) throw new ApiError('Connecte-toi une première fois pour charger tes tâches.', 0);
+      applyData(snap.tasks, snap.clients, { ...DEFAULT_SETTINGS, ...snap.settings });
+    }
+  }, [applyData]);
+
+  const refreshTasks = useCallback(async () => {
+    if (loadQueue().length) return;
+    try {
+      const t = await api<{ tasks: Task[] }>('/api/tasks?all=1');
+      if (!loadQueue().length) setTasks(t.tasks);
+    } catch (e) {
+      if (!isNetworkError(e)) throw e;
     }
   }, []);
 
-  const refreshTasks = useCallback(async () => {
-    const t = await api<{ tasks: Task[] }>('/api/tasks?all=1');
-    setTasks(t.tasks);
-  }, []);
+  // Copie locale tenue à jour.
+  useEffect(() => {
+    if (phase === 'ready') saveSnapshot({ tasks, clients, settings });
+  }, [phase, tasks, clients, settings]);
 
   const boot = useCallback(async () => {
     setPhase('boot');
     const started = Date.now();
+    const wait = () => new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - started))));
     try {
       const s = await api<{ configured: boolean; unlocked: boolean; lockOnOpen: boolean }>('/api/session');
       // Code demandé à chaque ouverture : on ne charge rien avant qu'il soit saisi.
       const open = s.unlocked && !s.lockOnOpen;
       if (open) await loadAll();
-      await new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - started))));
+      await wait();
       setPhase(!s.configured ? 'setup' : open ? 'ready' : 'locked');
     } catch (e) {
-      setBootError((e as Error).message || 'Impossible de joindre le serveur.');
+      const snap = loadSnapshot();
+      if (isNetworkError(e) && snap) {
+        await wait();
+        if (snap.settings?.lockOnOpen !== false) {
+          setPhase('locked');
+        } else {
+          applyData(snap.tasks, snap.clients, { ...DEFAULT_SETTINGS, ...snap.settings });
+          setPhase('ready');
+        }
+        return;
+      }
+      setBootError(isNetworkError(e) ? 'Pas de connexion. Connecte-toi une première fois pour charger tes tâches.' : (e as Error).message || 'Impossible de joindre le serveur.');
       setPhase('error');
     }
-  }, [loadAll]);
+  }, [loadAll, applyData]);
 
   useEffect(() => {
     boot();
   }, [boot]);
+
+  // ---- Connexion et synchronisation ----------------------------------------
+  const [online, setOnline] = useState(true);
+  const [pending, setPending] = useState(0);
+  const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'synced'>('idle');
+
+  /** Remplace les identifiants temporaires par ceux donnés par le serveur. */
+  const applyIds = useCallback((ids: { task: Record<string, number>; client: Record<string, number> }) => {
+    const t = (id: number) => ids.task[String(id)] ?? id;
+    const c = (id: number | null) => (id !== null && id < 0 ? (ids.client[String(id)] ?? id) : id);
+    setTasks((l) => l.map((x) => ({ ...x, id: t(x.id), clientId: c(x.clientId) })));
+    setClients((l) => l.map((x) => ({ ...x, id: c(x.id) as number })));
+    setDetailId((d) => (d !== null ? t(d) : d));
+  }, []);
+
+  const sync = useCallback(async () => {
+    if (!loadQueue().length) return;
+    setSyncState('syncing');
+    const r = await flushQueue();
+    applyIds(r.ids);
+    setPending(r.left);
+    if (r.locked) {
+      setSyncState('idle');
+      setPhase('locked');
+      return;
+    }
+    if (r.left === 0) {
+      setSyncState('synced');
+      if (r.rejected) toast(`${r.rejected} modification${r.rejected > 1 ? 's' : ''} n’a pas pu être appliquée`);
+      await loadAll().catch(() => {});
+      setTimeout(() => setSyncState('idle'), 2200);
+    } else setSyncState('idle');
+  }, [applyIds, loadAll, toast]);
+
+  useEffect(() => {
+    setOnline(navigator.onLine);
+    setPending(loadQueue().length);
+    const up = () => {
+      setOnline(true);
+      sync();
+    };
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => {
+      window.removeEventListener('online', up);
+      window.removeEventListener('offline', down);
+    };
+  }, [sync]);
+
+  /**
+   * Envoie une modification. Hors ligne (ou s'il en reste en attente), elle part dans la file
+   * et sera envoyée au retour du réseau. L'écran est déjà à jour dans tous les cas.
+   * Renvoie false si le serveur l'a refusée.
+   */
+  const mutate = useCallback(
+    async <T,>(op: Omit<Op, 'id'>, after?: (data: T) => void): Promise<boolean> => {
+      const queueIt = () => {
+        setPending(enqueue(op));
+        setOnline(navigator.onLine);
+      };
+      if (loadQueue().length || !navigator.onLine) {
+        queueIt();
+        if (navigator.onLine) sync();
+        return true;
+      }
+      try {
+        const data = await api<T>(op.path, { method: op.method, body: op.body });
+        after?.(data);
+        return true;
+      } catch (e) {
+        if (isNetworkError(e)) {
+          queueIt();
+          return true;
+        }
+        onError(e);
+        loadAll().catch(() => {});
+        return false;
+      }
+    },
+    [sync, onError, loadAll],
+  );
 
   // ---- Notifications push -----------------------------------------------
   const refreshPushState = useCallback(async () => {
@@ -167,11 +289,19 @@ export default function App() {
 
   useEffect(() => {
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(() => refreshPushState()).catch(() => {});
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then(() => {
+          refreshPushState();
+          // Garde la dernière version de l'app pour le hors ligne.
+          if (navigator.onLine) navigator.serviceWorker.ready.then((r) => r.active?.postMessage('refresh-shell'));
+        })
+        .catch(() => {});
     } else refreshPushState();
   }, [refreshPushState]);
 
   const enablePush = async () => {
+    if (!navigator.onLine) return toast('Connexion requise pour activer les rappels');
     try {
       if (isIOS() && !isStandalone()) {
         setView('install');
@@ -194,6 +324,7 @@ export default function App() {
   };
 
   const testPush = async () => {
+    if (!navigator.onLine) return toast('Connexion requise pour tester');
     try {
       const r = await api<{ devices: number; delivered: number }>('/api/push/test', { body: {} });
       toast(r.delivered ? `Envoyée à ${r.delivered} appareil${r.delivered > 1 ? 's' : ''}` : 'Aucun appareil abonné');
@@ -202,12 +333,41 @@ export default function App() {
     }
   };
 
+  // Hors ligne, l'app ouverte relance elle-même à l'écran.
+  const localReminders = useCallback(() => {
+    const now = new Date();
+    let seen: string[] = [];
+    try {
+      seen = JSON.parse(localStorage.getItem('autaf-local-sent') || '[]');
+    } catch {}
+    for (const t of tasks) {
+      if (t.doneAt) continue;
+      const slot = latestSlot(t, settings, now);
+      if (!slot || now.getTime() - slot.at.getTime() > GRACE_MS) continue;
+      const key = `${t.id}:${slot.key}`;
+      if (seen.includes(key)) continue;
+      seen.push(key);
+      const m = messageFor(t, slot, settings, now);
+      toast(`${m.title} · ${m.body}`);
+      navigator.vibrate?.(slot.level === 2 ? [200, 100, 200, 100, 400] : [120, 60, 120]);
+      break;
+    }
+    try {
+      localStorage.setItem('autaf-local-sent', JSON.stringify(seen.slice(-200)));
+    } catch {}
+  }, [tasks, settings, toast]);
+  const localRef = useRef(localReminders);
+  localRef.current = localReminders;
+
   // ---- Rappels : vérification interne tant que l'app est ouverte ---------
   useEffect(() => {
     if (phase !== 'ready') return;
-    const tick = () => {
-      fetch('/api/rappels', { method: 'POST' }).catch(() => {});
-      refreshTasks().catch(onError);
+    const tick = async () => {
+      if (navigator.onLine) {
+        fetch('/api/rappels', { method: 'POST' }).catch(() => {});
+        await sync();
+        refreshTasks().catch(onError);
+      } else localRef.current();
     };
     tick();
     const t = setInterval(tick, 60_000);
@@ -217,7 +377,7 @@ export default function App() {
       clearInterval(t);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [phase, refreshTasks, onError]);
+  }, [phase, refreshTasks, onError, sync]);
 
   // Verrouillage au retour, après le délai choisi en arrière-plan.
   const hiddenAt = useRef<number | null>(null);
@@ -270,103 +430,89 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, [sheet, detailId, view]);
 
-  // ---- Actions -----------------------------------------------------------
+  // ---- Actions (appliquées tout de suite à l'écran) ------------------------
   const upsert = (t: Task) => {
     setTasks((list) => [...list.filter((x) => x.id !== t.id), t]);
     if (detailId === t.id) setDetailTask(t);
   };
+  const clientNameOf = (id: number | null) => (id === null ? null : (clients.find((c) => c.id === id)?.name ?? null));
 
   const saveDraft = async (d: Draft, task?: Task) => {
     const body = { ...d, deadline: d.deadline.toISOString() };
-    const r = task
-      ? await api<{ task: Task }>(`/api/tasks/${task.id}`, { method: 'PATCH', body })
-      : await api<{ task: Task }>('/api/tasks', { body });
-    upsert(r.task);
+    if (task) {
+      upsert({ ...task, ...d, deadline: body.deadline, firstDeadline: task.postpones === 0 ? body.deadline : task.firstDeadline, clientName: clientNameOf(d.clientId) });
+      await mutate<{ task: Task }>({ method: 'PATCH', path: `/api/tasks/${task.id}`, body }, (r) => upsert(r.task));
+    } else {
+      const temp = tempId();
+      const local: Task = { id: temp, ...d, deadline: body.deadline, firstDeadline: body.deadline, clientName: clientNameOf(d.clientId), postpones: 0, doneAt: null, createdAt: new Date().toISOString() };
+      upsert(local);
+      await mutate<{ task: Task }>({ method: 'POST', path: '/api/tasks', body, temp, kind: 'task' }, (r) => {
+        setTasks((l) => [...l.filter((x) => x.id !== temp), r.task]);
+      });
+    }
     setSheet(null);
     toast(task ? 'Tâche modifiée' : 'Tâche ajoutée. Au taf.');
   };
 
   const markDone = async (t: Task) => {
-    try {
-      navigator.vibrate?.([30, 40, 60]);
-      const r = await api<{ task: Task }>(`/api/tasks/${t.id}`, { method: 'PATCH', body: { action: 'done' } });
-      upsert(r.task);
-      toast(sorted.length > 1 ? 'Bien joué. Suivante.' : 'Tout est fait. Respire.');
-    } catch (e) {
-      onError(e);
-    }
+    navigator.vibrate?.([30, 40, 60]);
+    upsert({ ...t, doneAt: new Date().toISOString() });
+    toast(sorted.length > 1 ? 'Bien joué. Suivante.' : 'Tout est fait. Respire.');
+    await mutate<{ task: Task }>({ method: 'PATCH', path: `/api/tasks/${t.id}`, body: { action: 'done' } }, (r) => upsert(r.task));
   };
   const reopen = async (t: Task) => {
-    try {
-      const r = await api<{ task: Task }>(`/api/tasks/${t.id}`, { method: 'PATCH', body: { action: 'reopen' } });
-      upsert(r.task);
-    } catch (e) {
-      onError(e);
-    }
+    upsert({ ...t, doneAt: null });
+    await mutate<{ task: Task }>({ method: 'PATCH', path: `/api/tasks/${t.id}`, body: { action: 'reopen' } }, (r) => upsert(r.task));
   };
   const postpone = async (t: Task, to: Date) => {
-    try {
-      const r = await api<{ task: Task }>(`/api/tasks/${t.id}`, { method: 'PATCH', body: { action: 'postpone', deadline: to.toISOString() } });
-      upsert(r.task);
-      setSheet(null);
-      toast('Reportée. Ne prends pas l’habitude.');
-    } catch (e) {
-      onError(e);
-    }
+    if (t.postpones >= settings.maxPostpones) return toast('Plus aucun report possible');
+    upsert({ ...t, deadline: to.toISOString(), postpones: t.postpones + 1 });
+    setSheet(null);
+    toast('Reportée. Ne prends pas l’habitude.');
+    await mutate<{ task: Task }>({ method: 'PATCH', path: `/api/tasks/${t.id}`, body: { action: 'postpone', deadline: to.toISOString() } }, (r) => upsert(r.task));
   };
   const remove = async (t: Task) => {
     if (!confirm(`Supprimer « ${t.title} » ?`)) return;
-    try {
-      await api(`/api/tasks/${t.id}`, { method: 'DELETE' });
-      setTasks((l) => l.filter((x) => x.id !== t.id));
-      closeDetail();
-      toast('Tâche supprimée');
-    } catch (e) {
-      onError(e);
-    }
+    setTasks((l) => l.filter((x) => x.id !== t.id));
+    closeDetail();
+    toast('Tâche supprimée');
+    await mutate({ method: 'DELETE', path: `/api/tasks/${t.id}` });
   };
 
+  const sortClients = (l: Client[]) => [...l].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
   const createClient = async (name: string) => {
-    try {
-      const r = await api<{ client: Client }>('/api/clients', { body: { name } });
-      setClients((l) => [...l, r.client].sort((a, b) => a.name.localeCompare(b.name, 'fr')));
-      return r.client;
-    } catch (e) {
-      onError(e);
+    if (clients.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      toast('Ce client existe déjà');
       return null;
     }
+    const temp = tempId();
+    let result: Client = { id: temp, name };
+    setClients((l) => sortClients([...l, result]));
+    const ok = await mutate<{ client: Client }>({ method: 'POST', path: '/api/clients', body: { name }, temp, kind: 'client' }, (r) => {
+      result = r.client;
+      setClients((l) => sortClients([...l.filter((x) => x.id !== temp), r.client]));
+    });
+    return ok ? result : null;
   };
   const renameClient = async (c: Client, name: string) => {
-    try {
-      await api(`/api/clients/${c.id}`, { method: 'PATCH', body: { name } });
-      setClients((l) => l.map((x) => (x.id === c.id ? { ...x, name } : x)));
-      setTasks((l) => l.map((t) => (t.clientId === c.id ? { ...t, clientName: name } : t)));
-    } catch (e) {
-      onError(e);
-    }
+    setClients((l) => sortClients(l.map((x) => (x.id === c.id ? { ...x, name } : x))));
+    setTasks((l) => l.map((t) => (t.clientId === c.id ? { ...t, clientName: name } : t)));
+    await mutate({ method: 'PATCH', path: `/api/clients/${c.id}`, body: { name } });
   };
   const deleteClient = async (c: Client) => {
-    try {
-      await api(`/api/clients/${c.id}`, { method: 'DELETE' });
-      setClients((l) => l.filter((x) => x.id !== c.id));
-      setTasks((l) => l.map((t) => (t.clientId === c.id ? { ...t, clientId: null, clientName: null } : t)));
-    } catch (e) {
-      onError(e);
-    }
+    setClients((l) => l.filter((x) => x.id !== c.id));
+    setTasks((l) => l.map((t) => (t.clientId === c.id ? { ...t, clientId: null, clientName: null } : t)));
+    await mutate({ method: 'DELETE', path: `/api/clients/${c.id}` });
   };
 
   const changeSettings = async (patch: Partial<Settings>) => {
     setSettings((s) => ({ ...s, ...patch }));
-    try {
-      const r = await api<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: patch });
-      setSettings(r.settings);
-    } catch (e) {
-      onError(e);
-    }
+    await mutate<{ settings: Settings }>({ method: 'PATCH', path: '/api/settings', body: patch }, (r) => setSettings(r.settings));
   };
 
-  const lock = async () => {
-    await api('/api/lock', { body: {} }).catch(() => {});
+  // Verrouillage côté appareil : le code est redemandé, la session reste valable.
+  const lock = () => {
+    setSheet(null);
     setPhase('locked');
   };
 
@@ -392,9 +538,9 @@ export default function App() {
           if (t) setDetailTask(t);
           else setDetailId(null);
         })
-        .catch(onError);
+        .catch(() => setDetailId(null));
     }
-  }, [detailId, detail, phase, onError]);
+  }, [detailId, detail, phase]);
 
   // ---- Rendu ---------------------------------------------------------------
   if (phase === 'boot') return <Splash />;
@@ -402,7 +548,13 @@ export default function App() {
   if (phase === 'setup' || phase === 'locked')
     return (
       <main className="app">
-        <PinScreen setup={phase === 'setup'} onDone={() => loadAll().then(() => setPhase('ready')).catch(onError)} />
+        <PinScreen
+          setup={phase === 'setup'}
+          onDone={(pin) => {
+            rememberPin(pin);
+            loadAll().then(() => setPhase('ready')).then(() => sync()).catch(onError);
+          }}
+        />
       </main>
     );
 
@@ -494,6 +646,7 @@ export default function App() {
       )}
       {sheet?.kind === 'voice' && <VoiceSheet onClose={() => setSheet(null)} onResult={onVoiceText} />}
 
+      <OfflineBadge online={online} pending={pending} state={syncState} />
       {toastMsg && <div className="toast" role="status">{toastMsg}</div>}
     </main>
   );

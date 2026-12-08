@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { rememberPin } from '@/lib/offline';
 import { INTENSITIES, type Settings } from '@/lib/types';
 import Icon from './Icon';
 import { Btn3d, Sheet, SheetHead, Switch } from './ui';
@@ -132,6 +133,7 @@ function PinChange({ onClose, onDone }: { onClose: () => void; onDone: () => voi
   const submit = async () => {
     try {
       await api('/api/pin', { body: { action: 'change', current, pin } });
+      await rememberPin(pin);
       onDone();
     } catch (e) {
       setError((e as Error).message);
