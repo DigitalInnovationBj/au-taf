@@ -205,18 +205,23 @@ export function similar(a: string, b: string) {
   return inter / (wa.size + wb.size - inter) >= 0.6;
 }
 
-async function clientIdFor(name: string | undefined): Promise<number | null | undefined> {
+/** Retrouve le client (sans tenir compte des majuscules, accents ni ponctuation) ou le crée. */
+async function resolveClient(name: string | undefined): Promise<{ id: number | null; name: string | null; created: boolean } | undefined> {
   if (name === undefined) return undefined;
   const clean = name.replace(/\s+/g, ' ').slice(0, 80);
-  if (!clean) return null;
+  if (!clean) return { id: null, name: null, created: false };
   const sql = await db();
-  const found = (await sql`SELECT id FROM clients WHERE lower(name) = lower(${clean})`) as { id: number }[];
-  if (found.length) return found[0].id;
-  const rows = (await sql`INSERT INTO clients (name) VALUES (${clean}) ON CONFLICT DO NOTHING RETURNING id`) as { id: number }[];
-  if (rows.length) return rows[0].id;
-  const again = (await sql`SELECT id FROM clients WHERE lower(name) = lower(${clean})`) as { id: number }[];
-  return again[0]?.id ?? null;
+  const all = (await sql`SELECT id, name FROM clients`) as { id: number; name: string }[];
+  const found = all.find((c) => norm(c.name) === norm(clean));
+  if (found) return { id: found.id, name: found.name, created: false };
+  const rows = (await sql`INSERT INTO clients (name) VALUES (${clean}) ON CONFLICT DO NOTHING RETURNING id, name`) as { id: number; name: string }[];
+  if (rows.length) return { id: rows[0].id, name: rows[0].name, created: true };
+  const again = (await sql`SELECT id, name FROM clients WHERE lower(name) = lower(${clean})`) as { id: number; name: string }[];
+  return again[0] ? { id: again[0].id, name: again[0].name, created: false } : { id: null, name: null, created: false };
 }
+
+const clientNote = (c: { name: string | null; created: boolean } | undefined) =>
+  !c?.name ? '' : c.created ? ` Nouveau client créé : ${c.name}.` : ` Client existant : ${c.name} (aucun client créé).`;
 
 async function getTask(id: number | undefined) {
   if (!id) throw new ToolError('Il manque l’id de la tâche.');
@@ -298,7 +303,7 @@ export async function callTool(name: string, a: Args): Promise<{ text: string; d
         const clientName = str(a.client, 80)?.replace(/\s+/g, ' ');
         const open = await listTasks({ open: true });
         if (a.forcer !== true) {
-          const sameClient = (t: Task) => !clientName || !t.clientName || t.clientName.toLowerCase() === clientName.toLowerCase();
+          const sameClient = (t: Task) => !clientName || !t.clientName || norm(t.clientName) === norm(clientName);
           const dup = open.find((t) => similar(t.title, title) && sameClient(t));
           if (dup) {
             return {
@@ -307,7 +312,8 @@ export async function callTool(name: string, a: Args): Promise<{ text: string; d
             };
           }
         }
-        const clientId = (await clientIdFor(clientName)) ?? null;
+        const client = await resolveClient(clientName);
+        const clientId = client?.id ?? null;
         const given = str(a.deadline, 60);
         const deadline = given ? parseDeadline(given, s.timezone) : defaultDeadline(s.timezone);
         const blockerId = int(a.bloquee_par);
@@ -321,7 +327,7 @@ export async function callTool(name: string, a: Args): Promise<{ text: string; d
         const when = formatLocal(task.deadline, s.timezone);
         await pushAll({ title: 'Claude a ajouté une tâche', body: `${short(task)} · ${when}`, tag: tag(task.id), url: `/?tache=${task.id}` });
         return {
-          text: `Tâche #${task.id} ajoutée : « ${short(task)} », deadline ${when}${given ? '' : ' (par défaut, aucune échéance donnée)'}. Hermann a reçu une notification.`,
+          text: `Tâche #${task.id} ajoutée : « ${short(task)} », deadline ${when}${given ? '' : ' (par défaut, aucune échéance donnée)'}.${clientNote(client)} Hermann a reçu une notification.`,
           data: { tache: view(task, [...open, task], s) },
         };
       }
@@ -347,10 +353,10 @@ export async function callTool(name: string, a: Args): Promise<{ text: string; d
           title = t;
           changes.push('titre');
         }
-        const c = await clientIdFor(str(a.client, 80));
-        if (c !== undefined && c !== clientId) {
-          clientId = c;
-          changes.push('client');
+        const c = await resolveClient(str(a.client, 80));
+        if (c !== undefined && c.id !== clientId) {
+          clientId = c.id;
+          changes.push(c.name ? `client ${c.name}${c.created ? ' (nouveau)' : ''}` : 'sans client');
         }
         if (a.importance !== undefined) {
           importance = clampLevel(a.importance, importance);
