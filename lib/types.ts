@@ -16,6 +16,10 @@ export type Task = {
   postpones: number;
   doneAt: string | null;
   createdAt: string;
+  /** « claude » quand la tâche a été ajoutée depuis une discussion avec Claude. */
+  source: 'app' | 'claude';
+  /** Tâche à terminer avant de pouvoir attaquer celle-ci. */
+  blockedBy: number | null;
 };
 
 export type Settings = {
@@ -58,11 +62,20 @@ export const INTENSITIES: { id: Intensity; label: string }[] = [
   { id: 'sans-pitie', label: 'Sans pitié' },
 ];
 
+/** La tâche qui bloque encore celle-ci (présente et pas terminée dans la liste), sinon undefined. */
+export function blockerOf(task: Task, tasks: Task[]) {
+  if (!task.blockedBy) return undefined;
+  const b = tasks.find((t) => t.id === task.blockedBy);
+  return b && !b.doneAt ? b : undefined;
+}
+
 export function sortTasks(tasks: Task[]) {
-  return [...tasks].sort(
+  const byRank = [...tasks].sort(
     (a, b) =>
       b.importance - a.importance ||
       b.priority - a.priority ||
       new Date(a.deadline).getTime() - new Date(b.deadline).getTime(),
   );
+  // Ce qui est bloqué attend que la tâche d'avant soit finie.
+  return [...byRank.filter((t) => !blockerOf(t, tasks)), ...byRank.filter((t) => blockerOf(t, tasks))];
 }

@@ -15,6 +15,8 @@ type Row = {
   postpones: number;
   done_at: string | Date | null;
   created_at: string | Date;
+  source: string | null;
+  blocked_by: number | null;
 };
 
 const iso = (v: string | Date) => new Date(v).toISOString();
@@ -34,6 +36,8 @@ export function toTask(r: Row): Task {
     postpones: r.postpones,
     doneAt: r.done_at ? iso(r.done_at) : null,
     createdAt: iso(r.created_at),
+    source: r.source === 'claude' ? 'claude' : 'app',
+    blockedBy: r.blocked_by ?? null,
   };
 }
 

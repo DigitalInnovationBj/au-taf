@@ -10,6 +10,27 @@ export function Ticks({ n, color = 'var(--lime)', off = 'var(--grey)' }: { n: nu
   );
 }
 
+/** « Ajoutée par Claude » et « Après : … » sous le titre d'une tâche. */
+export function TaskBadges({ task, blocker, onHero }: { task: { source: 'app' | 'claude' }; blocker?: { title: string }; onHero?: boolean }) {
+  if (task.source !== 'claude' && !blocker) return null;
+  const base: React.CSSProperties = { height: 22, padding: '0 9px', borderRadius: 11, fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5, maxWidth: '100%', minWidth: 0 };
+  const claude: React.CSSProperties = onHero ? { background: 'rgba(0,0,0,.1)', color: '#111' } : { background: 'var(--accent-bg)', color: 'var(--accent)' };
+  const wait: React.CSSProperties = onHero ? { background: 'rgba(0,0,0,.1)', color: '#111' } : { background: 'var(--soft)', color: 'var(--muted)' };
+  return (
+    <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>
+      {task.source === 'claude' && (
+        <span style={{ ...base, ...claude }}><Icon name="sparkles" size={12} stroke={2} />Ajoutée par Claude</span>
+      )}
+      {blocker && (
+        <span style={{ ...base, ...wait }}>
+          <Icon name="lock" size={12} stroke={2} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Après : {blocker.title}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function Btn3d({ label, icon, ghost, onClick, disabled, type = 'button', style }: { label: string; icon?: IconName; ghost?: boolean; onClick?: () => void; disabled?: boolean; type?: 'button' | 'submit'; style?: React.CSSProperties }) {
   return (
     <button type={type} className={`btn3d${ghost ? ' ghost' : ''}`} onClick={onClick} disabled={disabled} style={style}>

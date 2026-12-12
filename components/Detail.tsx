@@ -1,10 +1,15 @@
 import { countdown, dayLabel } from '@/lib/format';
 import { IMPORTANCE, INTENSITIES, PRIORITY, type Settings, type Task } from '@/lib/types';
 import Icon from './Icon';
-import { Btn3d, Initials, Ticks } from './ui';
+import { Btn3d, Initials, TaskBadges, Ticks } from './ui';
 
 type Props = {
   task: Task;
+  /** Tâche qui doit être finie avant celle-ci (encore ouverte). */
+  blocker?: Task;
+  /** Tâches qui attendent celle-ci. */
+  unlocks: Task[];
+  onOpenTask: (t: Task) => void;
   now: Date;
   settings: Settings;
   onBack: () => void;
@@ -17,7 +22,7 @@ type Props = {
 
 const RHYTHM = { doux: ['toutes les 2 h', 'toutes les heures'], intensif: ['toutes les heures', 'toutes les 15 min'], 'sans-pitie': ['toutes les 30 min', 'toutes les 10 min'] };
 
-export default function Detail({ task, now, settings, onBack, onEdit, onDelete, onDone, onReopen, onPostpone }: Props) {
+export default function Detail({ task, blocker, unlocks, onOpenTask, now, settings, onBack, onEdit, onDelete, onDone, onReopen, onPostpone }: Props) {
   const tz = settings.timezone;
   const d = new Date(task.deadline);
   const created = new Date(task.createdAt);
@@ -58,7 +63,32 @@ export default function Detail({ task, now, settings, onBack, onEdit, onDelete, 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <span className="eyebrow">Tâche · {task.clientName ?? 'Pour toi'}</span>
         <h1 className="display" style={{ fontSize: 28, lineHeight: 1.08 }}>{task.title}</h1>
+        {task.source === 'claude' && <TaskBadges task={task} />}
       </div>
+
+      {blocker && !task.doneAt && (
+        <button className="card press" onClick={() => onOpenTask(blocker)} style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left', width: '100%', borderColor: 'var(--accent-line)' }}>
+          <span style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--soft)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}><Icon name="lock" size={19} stroke={2} /></span>
+          <span style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minWidth: 0 }}>
+            <span style={{ fontSize: 12, color: 'var(--muted)' }}>À finir avant</span>
+            <span style={{ fontSize: 15, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{blocker.title}</span>
+          </span>
+          <Icon name="right" size={18} color="var(--muted)" />
+        </button>
+      )}
+
+      {unlocks.length > 0 && !task.doneAt && (
+        <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>Débloque ensuite</span>
+          {unlocks.map((t) => (
+            <button key={t.id} onClick={() => onOpenTask(t)} style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 4, background: 'var(--lime)', flex: 'none' }} />
+              <span style={{ flex: 1, fontSize: 14, fontWeight: 500 }}>{t.title}</span>
+              <Icon name="right" size={16} color="var(--muted)" />
+            </button>
+          ))}
+        </div>
+      )}
 
       {task.doneAt ? (
         <div className="card" style={{ padding: 18, display: 'flex', alignItems: 'center', gap: 12 }}>

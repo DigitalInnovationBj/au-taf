@@ -41,3 +41,20 @@ Le bouton micro utilise la reconnaissance vocale du navigateur (français). Si e
 ## Installation sur iPhone
 
 iOS 16.4 ou plus. Ouvrir le site dans Safari → Partager → « Sur l'écran d'accueil », puis ouvrir l'app et activer les notifications dans Réglages.
+
+## Connecteur Claude (MCP)
+
+Au taf expose un serveur MCP sur `/api/mcp/<clé>` (transport Streamable HTTP, sans état). La clé est créée au premier affichage de **Réglages → Claude**, où l'on copie le lien complet ; « Nouveau lien » invalide l'ancien.
+
+Dans Claude : Réglages → Connecteurs → Ajouter un connecteur personnalisé, puis coller le lien.
+
+| Outil | Rôle |
+|---|---|
+| `lister_taches` | Tâches en cours (option : terminées, recherche), avec blocages et retards |
+| `lister_clients` | Clients enregistrés |
+| `creer_tache` | Ajoute une tâche (client créé si besoin), refuse les doublons proches sauf `forcer` |
+| `modifier_tache` | Modifie une tâche ; repousser la deadline compte comme un report |
+| `terminer_tache` | Coche une tâche et signale ce qu'elle débloque |
+| `envoyer_notification` | Push personnalisé (respecte le silence de nuit) |
+
+Chaque ajout, modification ou tâche cochée par Claude envoie une notification. Les tâches ajoutées par Claude portent le badge « Ajoutée par Claude ». Une tâche peut être « bloquée par » une autre : elle passe après dans la liste tant que la première n'est pas finie.

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { rememberPin } from '@/lib/offline';
 import { INTENSITIES, type Settings } from '@/lib/types';
@@ -96,6 +96,8 @@ export default function SettingsScreen({ settings: s, theme, push, onTheme, onCh
         </button>
       </>)}
 
+      <ClaudeConnector toast={toast} />
+
       {group('Sécurité', <>
         {row('Code à chaque ouverture', 'Redemandé quand tu rouvres l’app', <Switch label="Code à chaque ouverture" on={s.lockOnOpen} onChange={(v) => onChange({ lockOnOpen: v })} />)}
         <div className={`expand${s.lockOnOpen ? ' open' : ''}`}>
@@ -153,5 +155,66 @@ function PinChange({ onClose, onDone }: { onClose: () => void; onDone: () => voi
       {error && <span style={{ color: 'var(--accent)', fontSize: 14 }} role="alert">{error}</span>}
       <Btn3d label="Enregistrer" icon="check" onClick={submit} disabled={!ok} />
     </Sheet>
+  );
+}
+
+/** URL du connecteur à coller dans Claude (Réglages → Connecteurs → Ajouter un connecteur personnalisé). */
+function ClaudeConnector({ toast }: { toast: (m: string) => void }) {
+  const [key, setKey] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  useEffect(() => {
+    api<{ key: string }>('/api/connecteur').then((r) => setKey(r.key)).catch(() => setFailed(true));
+  }, []);
+  const url = key ? `${location.origin}/api/mcp/${key}` : '';
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Lien copié. Colle-le dans Claude.');
+    } catch {
+      toast('Copie impossible : sélectionne le lien à la main');
+    }
+  };
+  const reset = async () => {
+    try {
+      const r = await api<{ key: string }>('/api/connecteur', { method: 'POST' });
+      setKey(r.key);
+      setConfirmReset(false);
+      toast('Nouveau lien créé. Mets-le à jour dans Claude.');
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <span className="group-title">Claude</span>
+      <div style={{ padding: 16, borderRadius: 20, background: 'var(--card)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+          <span style={{ width: 40, height: 40, borderRadius: 20, background: 'var(--accent-bg)', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
+            <Icon name="sparkles" size={20} stroke={1.9} />
+          </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <span style={{ fontSize: 15, fontWeight: 600 }}>Connecteur Claude</span>
+            <span style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
+              Claude ajoute, modifie et coche tes tâches pendant vos discussions, et t’envoie des rappels personnalisés.
+            </span>
+          </div>
+        </div>
+        <div className="num" style={{ padding: '12px 14px', borderRadius: 14, background: 'var(--soft)', fontSize: 12.5, color: 'var(--muted)', wordBreak: 'break-all', lineHeight: 1.45, userSelect: 'all' }}>
+          {key ? url : failed ? 'Lien indisponible hors connexion' : 'Chargement…'}
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="chip" disabled={!key} onClick={copy} style={{ flex: 1, justifyContent: 'center', height: 40, background: 'var(--lime)', color: 'var(--on-lime)', border: 0, fontWeight: 600 }}>
+            <Icon name="copy" size={16} stroke={2} />Copier le lien
+          </button>
+          <button className="chip" disabled={!key} onClick={() => (confirmReset ? reset() : setConfirmReset(true))} style={{ height: 40, ...(confirmReset ? { borderColor: 'var(--accent-line)', color: 'var(--accent)' } : {}) }}>
+            <Icon name="rotate" size={16} stroke={2} />{confirmReset ? 'Confirmer' : 'Nouveau lien'}
+          </button>
+        </div>
+        <span style={{ fontSize: 12, color: 'var(--dim)', lineHeight: 1.45 }}>
+          Ce lien donne accès à tes tâches : ne le partage pas. « Nouveau lien » désactive l’ancien.
+        </span>
+      </div>
+    </div>
   );
 }

@@ -3,11 +3,11 @@ import { useState } from 'react';
 import { countdown, dayLabel, todayEyebrow } from '@/lib/format';
 import { localDayKey } from '@/lib/time';
 import type { Task } from '@/lib/types';
-import { IMPORTANCE } from '@/lib/types';
+import { blockerOf, IMPORTANCE } from '@/lib/types';
 import Icon from './Icon';
 import Logo from './Logo';
 import TaskCard from './TaskCard';
-import { Initials, Rolling, Ticks } from './ui';
+import { Initials, Rolling, TaskBadges, Ticks } from './ui';
 
 type Props = {
   tasks: Task[];
@@ -69,7 +69,7 @@ export default function Home({ tasks, done, now, tz, maxPostpones, onOpen, onDon
           <div className="stagger list">
             {rest.map((t, i) => (
               <div key={t.id} style={{ ['--i' as string]: Math.min(i, 8) }}>
-                <TaskCard task={t} now={now} tz={tz} onOpen={() => onOpen(t)} onDone={() => onDone(t)} />
+                <TaskCard task={t} blocker={blockerOf(t, tasks)} now={now} tz={tz} onOpen={() => onOpen(t)} onDone={() => onDone(t)} />
               </div>
             ))}
           </div>
@@ -106,6 +106,7 @@ function Hero({ task, now, tz, maxPostpones, onOpen, onDone, onPostpone }: { tas
       <button onClick={onOpen} style={{ all: 'unset', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span style={{ fontSize: 21, fontWeight: 600, lineHeight: 1.25 }}>{task.title}</span>
         <span style={{ fontSize: 13, color: dim }}>{task.clientName ? `Donnée par ${task.clientName}` : 'Pour toi'}</span>
+        {task.source === 'claude' && <span style={{ marginTop: 6 }}><TaskBadges task={task} onHero /></span>}
       </button>
       <div>
         <div className="display" style={{ fontSize: 50, lineHeight: 1 }}><Rolling text={`${late ? '+' : ''}${countdown(ms)}`} /></div>

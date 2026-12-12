@@ -43,6 +43,9 @@ async function ensureSchema() {
   // Deadline d'origine, pour mesurer la ponctualité même après un report.
   await sql`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS first_deadline timestamptz`;
   await sql`UPDATE tasks SET first_deadline = deadline WHERE first_deadline IS NULL`;
+  // Origine de la tâche (« app » ou « claude ») et tâche à finir avant celle-ci.
+  await sql`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'app'`;
+  await sql`ALTER TABLE tasks ADD COLUMN IF NOT EXISTS blocked_by integer REFERENCES tasks(id) ON DELETE SET NULL`;
   await sql`CREATE TABLE IF NOT EXISTS push_subs (
     endpoint text PRIMARY KEY,
     sub jsonb NOT NULL,

@@ -5,7 +5,7 @@ import { enqueue, flushQueue, isNetworkError, loadQueue, loadSnapshot, rememberP
 import { GRACE_MS, latestSlot, messageFor } from '@/lib/reminders';
 import OfflineBadge from './OfflineBadge';
 import { parseSpoken } from '@/lib/parse';
-import { DEFAULT_SETTINGS, sortTasks, type Client, type Settings, type Task } from '@/lib/types';
+import { blockerOf, DEFAULT_SETTINGS, sortTasks, type Client, type Settings, type Task } from '@/lib/types';
 import AddFlow, { type Draft } from './AddFlow';
 import Clients from './Clients';
 import Detail from './Detail';
@@ -444,7 +444,7 @@ export default function App() {
       await mutate<{ task: Task }>({ method: 'PATCH', path: `/api/tasks/${task.id}`, body }, (r) => upsert(r.task));
     } else {
       const temp = tempId();
-      const local: Task = { id: temp, ...d, deadline: body.deadline, firstDeadline: body.deadline, clientName: clientNameOf(d.clientId), postpones: 0, doneAt: null, createdAt: new Date().toISOString() };
+      const local: Task = { id: temp, ...d, deadline: body.deadline, firstDeadline: body.deadline, clientName: clientNameOf(d.clientId), postpones: 0, doneAt: null, createdAt: new Date().toISOString(), source: 'app', blockedBy: null };
       upsert(local);
       await mutate<{ task: Task }>({ method: 'POST', path: '/api/tasks', body, temp, kind: 'task' }, (r) => {
         setTasks((l) => [...l.filter((x) => x.id !== temp), r.task]);
@@ -565,6 +565,9 @@ export default function App() {
       {detail ? (
         <Detail
           task={detail}
+          blocker={blockerOf(detail, tasks)}
+          unlocks={tasks.filter((t) => t.blockedBy === detail.id && !t.doneAt)}
+          onOpenTask={openDetail}
           now={now}
           settings={settings}
           onBack={() => history.back()}
